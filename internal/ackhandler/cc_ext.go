@@ -9,10 +9,12 @@ import (
 
 // extCC runs an application's congestion controller (SetCongestionControl)
 // behind the internal interface. The internal callbacks carry less than the
-// public ones; what they lack (bytes in flight) comes from the handler, and
-// acknowledgements and losses go out batched, through OnCongestionEventEx.
+// public ones, so the handler calls the controller itself for acknowledgements
+// and losses (per packet, and batched through OnCongestionEventEx when ex is
+// set), and supplies bytes in flight.
 type extCC struct {
-	cc congestion.CongestionControlEx
+	cc congestion.CongestionControl
+	ex congestion.CongestionControlEx // cc, if it takes the batched event
 	h  *sentPacketHandler
 }
 
@@ -38,7 +40,7 @@ func (a *extCC) GetCongestionWindow() protocol.ByteCount {
 
 func (a *extCC) MaybeExitSlowStart() { a.cc.MaybeExitSlowStart() }
 
-// Per-packet events: the batched OnCongestionEventEx carries them.
+// Per-packet events: the handler calls the controller with what these lack.
 func (a *extCC) OnPacketAcked(protocol.PacketNumber, protocol.ByteCount) {}
 func (a *extCC) OnCongestionEvent(protocol.PacketNumber)                 {}
 func (a *extCC) OnSpuriousLoss(protocol.PacketNumber)                    {}

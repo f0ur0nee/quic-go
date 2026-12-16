@@ -529,7 +529,9 @@ func (h *sentPacketHandler) receivedAck(ack *wire.AckFrame, encLevel protocol.En
 	for _, p := range ackedPackets {
 		if p.includedInBytesInFlight {
 			h.cc().OnPacketAcked(p.PacketNumber, priorInFlight)
-			if h.ext.Load() != nil {
+			if e := h.ext.Load(); e != nil {
+				e.cc.OnPacketAcked(congestionExt.PacketNumber(p.PacketNumber), congestionExt.ByteCount(p.Length),
+					congestionExt.ByteCount(priorInFlight), rcvTime)
 				h.extAcked = append(h.extAcked, congestionExt.AckedPacketInfo{
 					PacketNumber: congestionExt.PacketNumber(p.PacketNumber),
 					BytesAcked:   congestionExt.ByteCount(p.Length),
@@ -904,6 +906,7 @@ func countPacketNumbers(pns []protocol.PacketNumber, lower, upper protocol.Packe
 }
 
 func (h *sentPacketHandler) detectLostPackets(now monotime.Time, encLevel protocol.EncryptionLevel) {
+	priorInFlight := h.bytesInFlight
 	pnSpace := h.getPacketNumberSpace(encLevel.PacketNumberSpace())
 	pnSpace.lossTime = 0
 	space := encLevel.PacketNumberSpace()
@@ -1001,7 +1004,9 @@ func (h *sentPacketHandler) detectLostPackets(now monotime.Time, encLevel protoc
 					h.connStats.PacketsLost.Add(1)
 					h.connStats.BytesLost.Add(int64(p.Length))
 					h.cc().OnCongestionEvent(pn)
-					if h.ext.Load() != nil {
+					if e := h.ext.Load(); e != nil {
+						e.cc.OnCongestionEvent(congestionExt.PacketNumber(pn), congestionExt.ByteCount(p.Length),
+							congestionExt.ByteCount(priorInFlight))
 						h.extLost = append(h.extLost, congestionExt.LostPacketInfo{
 							PacketNumber: congestionExt.PacketNumber(pn),
 							BytesLost:    congestionExt.ByteCount(p.Length),
@@ -1315,23 +1320,22 @@ func (h *sentPacketHandler) cc() congestion.SendAlgorithm {
 	return h.congestion
 }
 
-// SetCongestionControl replaces the congestion controller with cc, which must
-// implement congestionExt.CongestionControlEx.
+// SetCongestionControl replaces the congestion controller with cc. It gets each
+// acknowledgement and loss (OnPacketAcked, OnCongestionEvent), and, if it
+// implements congestionExt.CongestionControlEx, each ACK's or loss timeout's
+// batch as well.
 func (h *sentPacketHandler) SetCongestionControl(cc congestionExt.CongestionControl) {
-	ex, ok := cc.(congestionExt.CongestionControlEx)
-	if !ok {
-		panic("quic: SetCongestionControl needs a CongestionControlEx")
-	}
+	ex, _ := cc.(congestionExt.CongestionControlEx)
 	cc.SetRTTStatsProvider(h.rttStats)
-	h.ext.Store(&extCC{cc: ex, h: h})
+	h.ext.Store(&extCC{cc: cc, ex: ex, h: h})
 }
 
 // extEvent reports what one ACK or loss timeout acknowledged and lost.
 func (h *sentPacketHandler) extEvent(priorInFlight protocol.ByteCount, t monotime.Time) {
 	e := h.ext.Load()
-	if e == nil || (len(h.extAcked) == 0 && len(h.extLost) == 0) {
+	if e == nil || e.ex == nil || (len(h.extAcked) == 0 && len(h.extLost) == 0) {
 		return
 	}
-	e.cc.OnCongestionEventEx(congestionExt.ByteCount(priorInFlight), t, h.extAcked, h.extLost)
+	e.ex.OnCongestionEventEx(congestionExt.ByteCount(priorInFlight), t, h.extAcked, h.extLost)
 	h.extAcked, h.extLost = h.extAcked[:0], h.extLost[:0]
 }
