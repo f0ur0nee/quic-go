@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"github.com/quic-go/quic-go/congestion"
 	"io"
 	"net"
 	"reflect"
@@ -3310,4 +3311,17 @@ func (c *Conn) NextConnection(ctx context.Context) (*Conn, error) {
 // connection ID length), and the size of the encryption tag.
 func estimateMaxPayloadSize(mtu protocol.ByteCount) protocol.ByteCount {
 	return mtu - 1 /* type byte */ - 20 /* maximum connection ID length */ - 16 /* tag size */
+}
+
+// SetCongestionControl replaces the connection's congestion controller (Cubic)
+// with cc, which must implement congestion.CongestionControlEx. Seed it with
+// InitialPacketSize.
+func (c *Conn) SetCongestionControl(cc congestion.CongestionControl) {
+	c.sentPacketHandler.SetCongestionControl(cc)
+}
+
+// InitialPacketSize is the datagram size the connection starts with, before
+// path MTU discovery raises it.
+func (c *Conn) InitialPacketSize() congestion.ByteCount {
+	return congestion.ByteCount(c.config.initialPacketSize())
 }

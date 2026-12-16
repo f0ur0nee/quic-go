@@ -10,6 +10,7 @@
 package mockackhandler
 
 import (
+	"github.com/quic-go/quic-go/congestion"
 	reflect "reflect"
 
 	ackhandler "github.com/quic-go/quic-go/internal/ackhandler"
@@ -637,4 +638,10 @@ func (c *MockSentPacketHandlerTimeUntilSendCall) Do(f func() monotime.Time) *Moc
 func (c *MockSentPacketHandlerTimeUntilSendCall) DoAndReturn(f func() monotime.Time) *MockSentPacketHandlerTimeUntilSendCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
+}
+
+// SetCongestionControl mocks base method (hand-written).
+func (m *MockSentPacketHandler) SetCongestionControl(cc congestion.CongestionControl) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "SetCongestionControl", cc)
 }
