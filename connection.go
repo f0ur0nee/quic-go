@@ -219,6 +219,8 @@ type Conn struct {
 	firstAckElicitingPacketAfterIdleSentTime monotime.Time
 	// pacingDeadline is the time when the next packet should be sent
 	pacingDeadline monotime.Time
+	// holdUntil is when stream data held for more (Config.SendCoalesceDelay) is sent anyway; zero once nothing waits.
+	holdUntil monotime.Time
 
 	// Within quic-go, peerParams is only accessed on the run loop.
 	// It only needs to be atomic because exported methods called by the application read it,
@@ -660,6 +662,9 @@ runLoop:
 				break runLoop
 			case <-c.timer.C:
 			case <-c.sendingScheduled:
+				if c.holdForMore() {
+					continue
+				}
 			case <-sendQueueAvailable:
 			case <-c.notifyReceivedPacket:
 				wasProcessed, err := c.handlePackets()
@@ -731,6 +736,10 @@ runLoop:
 		if err := c.triggerSending(now); err != nil {
 			c.setCloseError(&closeError{err: err})
 			break runLoop
+		}
+		// A send that left data behind (an MTU probe, an ACK only, pacing) keeps the hold: once over, it stays over.
+		if !c.holdUntil.IsZero() && !c.framer.HasData() {
+			c.holdUntil = 0
 		}
 		if c.sendQueue.WouldBlock() {
 			// The send queue is still busy sending out packets. Wait until there's space to enqueue new packets.
@@ -905,6 +914,9 @@ func (c *Conn) maybeResetTimer() {
 
 	if !c.pacingDeadline.IsZero() && c.pacingDeadline.Before(deadline) {
 		deadline = c.pacingDeadline
+	}
+	if !c.holdUntil.IsZero() && c.holdUntil.Before(deadline) {
+		deadline = c.holdUntil
 	}
 	c.timer.Reset(monotime.Until(deadline))
 }
@@ -3085,6 +3097,27 @@ func (c *Conn) newFlowController(id protocol.StreamID) *streamFlowController {
 }
 
 // scheduleSending signals that we have data for sending
+// holdForMore reports whether sending waits for more stream data (Config.SendCoalesceDelay): all that waits is new
+// stream data less than a packet's worth, and the wait, started now if none runs, isn't over.
+func (c *Conn) holdForMore() bool {
+	d := c.config.SendCoalesceDelay
+	if d <= 0 || !c.handshakeComplete {
+		return false
+	}
+	now := monotime.Now()
+	if !c.holdUntil.IsZero() && !now.Before(c.holdUntil) {
+		return false
+	}
+	// A packet carries a little less stream data than its size: the header, the AEAD tag, the frames' headers.
+	if !c.framer.OnlySmallStreamData(protocol.ByteCount(c.maxPacketSize()) - 64) {
+		return false
+	}
+	if c.holdUntil.IsZero() {
+		c.holdUntil = now.Add(d)
+	}
+	return true
+}
+
 func (c *Conn) scheduleSending() {
 	select {
 	case c.sendingScheduled <- struct{}{}:

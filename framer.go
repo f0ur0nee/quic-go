@@ -118,6 +118,40 @@ func (f *framer) HasData() bool {
 	return false
 }
 
+// pendingBytesGetter is a stream that tells how much new data it has waiting (SendStream).
+type pendingBytesGetter interface {
+	pendingBytes() protocol.ByteCount
+}
+
+// OnlySmallStreamData reports whether all that waits to be sent is new stream data, less than n bytes of it: no
+// control frames, no retransmissions. A stream that can't tell its size counts as n.
+func (f *framer) OnlySmallStreamData(n protocol.ByteCount) bool {
+	f.controlFrameMutex.Lock()
+	hasControlFrames := len(f.streamsWithControlFrames) > 0 || len(f.controlFrames) > 0 || len(f.pathResponses) > 0
+	f.controlFrameMutex.Unlock()
+	if hasControlFrames {
+		return false
+	}
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	for urgency := range f.retransmissionQueue {
+		if !f.retransmissionQueue[urgency].Empty() {
+			return false
+		}
+	}
+	var total protocol.ByteCount
+	for _, str := range f.activeStreams {
+		p, ok := str.streamFrameGetter.(pendingBytesGetter)
+		if !ok {
+			return false
+		}
+		if total += p.pendingBytes(); total >= n {
+			return false
+		}
+	}
+	return true
+}
+
 func (f *framer) QueueControlFrame(frame wire.Frame) {
 	f.controlFrameMutex.Lock()
 	defer f.controlFrameMutex.Unlock()

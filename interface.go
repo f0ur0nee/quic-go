@@ -193,6 +193,11 @@ type Config struct {
 	// Enable QUIC Stream Resets with Partial Delivery.
 	// See https://datatracker.ietf.org/doc/html/draft-ietf-quic-reliable-stream-reset-09.
 	EnableStreamResetPartialDelivery bool
+	// SendCoalesceDelay is how long a connection waits for more data before sending, while all it has to send is
+	// new stream data less than a packet's worth (no control frames, no retransmissions): small writes on several
+	// streams then share packets instead of each taking one. More data making up a packet, a received packet (the
+	// acknowledgment it needs carries the data along) or the delay passing sends it. 0 sends at once.
+	SendCoalesceDelay time.Duration
 
 	Tracer func(ctx context.Context, isClient bool, connID ConnectionID) qlogwriter.Trace
 }

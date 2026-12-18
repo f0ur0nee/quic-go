@@ -338,6 +338,17 @@ func (s *SendStream) write(p []byte, limiter func(int) int) (bool /* is newly co
 	return false, bytesWritten, nil
 }
 
+// pendingBytes is how much new data the stream has waiting to be sent.
+func (s *SendStream) pendingBytes() protocol.ByteCount {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	n := protocol.ByteCount(len(s.dataForWriting))
+	if s.nextFrame != nil {
+		n += s.nextFrame.DataLen()
+	}
+	return n
+}
+
 func (s *SendStream) canBufferStreamFrame() bool {
 	if s.writeLimiter != nil || s.nextFrameReserved {
 		return false

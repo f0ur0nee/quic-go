@@ -130,6 +130,8 @@ func configWithNonZeroNonFunctionFields(t *testing.T) *Config {
 			f.Set(reflect.ValueOf(true))
 		case "EnableStreamResetPartialDelivery":
 			f.Set(reflect.ValueOf(true))
+		case "SendCoalesceDelay":
+			f.Set(reflect.ValueOf(time.Millisecond))
 		default:
 			t.Fatalf("all fields must be accounted for, but saw unknown field %q", fn)
 		}
@@ -190,6 +192,7 @@ func TestConfigDefaultValues(t *testing.T) {
 	require.Nil(t, c.GetConfigForClient)
 	// Keep zero to distinguish the default from an explicitly configured floor.
 	require.Zero(t, c.InitialPacketSize)
+	require.Zero(t, c.SendCoalesceDelay)
 	require.Equal(t, protocol.ByteCount(protocol.InitialPacketSize), c.initialPacketSize())
 }
 

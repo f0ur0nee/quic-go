@@ -814,3 +814,44 @@ func TestFramer0RTTRejection(t *testing.T) {
 	require.Contains(t, controlFrames, ackhandler.Frame{Frame: ping})
 	require.Contains(t, controlFrames, ackhandler.Frame{Frame: ncid})
 }
+
+// sizedStream is a stream that tells how much data it has waiting.
+type sizedStream struct {
+	*MockStreamFrameGetter
+	pending protocol.ByteCount
+}
+
+func (s sizedStream) pendingBytes() protocol.ByteCount { return s.pending }
+
+func TestFramerOnlySmallStreamData(t *testing.T) {
+	newStream := func(pending protocol.ByteCount) sizedStream {
+		str := NewMockStreamFrameGetter(gomock.NewController(t))
+		str.EXPECT().priority().Return(defaultUrgency, true, uint32(0)).AnyTimes()
+		return sizedStream{str, pending}
+	}
+
+	framer := newTestFramer()
+	require.True(t, framer.OnlySmallStreamData(1000), "nothing waits")
+	framer.AddActiveStream(1, newStream(400))
+	framer.AddActiveStream(2, newStream(500))
+	require.True(t, framer.OnlySmallStreamData(1000))
+	require.False(t, framer.OnlySmallStreamData(900), "the streams' data together make up n")
+
+	framer.AddActiveStream(3, newStream(0).MockStreamFrameGetter)
+	require.False(t, framer.OnlySmallStreamData(1000), "a stream that can't tell its size")
+
+	framer = newTestFramer()
+	framer.AddActiveStream(1, newStream(10))
+	framer.QueueControlFrame(&wire.PingFrame{})
+	require.False(t, framer.OnlySmallStreamData(1000), "a control frame")
+
+	framer = newTestFramer()
+	framer.AddActiveStream(1, newStream(10))
+	framer.AddStreamWithControlFrames(2, NewMockStreamControlFrameGetter(gomock.NewController(t)))
+	require.False(t, framer.OnlySmallStreamData(1000), "a stream's control frame")
+
+	framer = newTestFramer()
+	framer.AddActiveStream(1, newStream(10))
+	framer.AddStreamWithRetransmission(2, newStream(0))
+	require.False(t, framer.OnlySmallStreamData(1000), "a retransmission")
+}
